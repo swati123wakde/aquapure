@@ -1,0 +1,13 @@
+{
+  "name": "aquapure-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "images": "node generate-images.mjs",
+    "build-data": "node ../data/build.mjs",
+    "seed": "node seed.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1"
+  }
+}

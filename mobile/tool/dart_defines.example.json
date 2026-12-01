@@ -1,0 +1,10 @@
+{
+  "API_URL": "https://your-admin.vercel.app",
+  "RAZORPAY_KEY_ID": "rzp_test_xxxxxxxxxxxx",
+
+  "FIREBASE_API_KEY": "only needed if you skip `flutterfire configure`",
+  "FIREBASE_APP_ID": "1:1234567890:android:abc123",
+  "FIREBASE_MESSAGING_SENDER_ID": "1234567890",
+  "FIREBASE_PROJECT_ID": "your-project",
+  "FIREBASE_STORAGE_BUCKET": "your-project.appspot.com"
+}

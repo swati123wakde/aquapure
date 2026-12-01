@@ -1,0 +1,39 @@
+name: aquapure
+description: AquaPure — water purifier store (customer + dealer) built with Flutter & Firebase.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Firebase (free Spark plan)
+  firebase_core: ^5.0.0
+  firebase_auth: ^7.0.0
+  cloud_firestore: ^7.0.0
+  firebase_messaging: ^17.0.0
+  # State & storage
+  provider: ^6.1.5
+  shared_preferences: ^2.5.3
+  http: ^1.5.0
+  intl: ^0.20.2
+  # Payments — Razorpay test mode (rzp_test_ keys)
+  razorpay_flutter: ^1.4.0
+  # Free maps: OpenStreetMap data + Nominatim geocoding
+  flutter_map: ^8.2.0
+  latlong2: ^0.9.1
+  geolocator: ^14.0.0
+  # Polish
+  photo_view: ^0.15.0
+  share_plus: ">=11.0.0 <14.0.0"
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

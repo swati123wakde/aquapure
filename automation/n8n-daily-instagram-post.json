@@ -1,0 +1,518 @@
+{
+  "name": "AquaPure – Daily AI Instagram Post",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * *"
+            }
+          ]
+        }
+      },
+      "id": "f964bbcd-ecff-4c06-a724-6565c5e9c413",
+      "name": "Daily 10 AM IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "products"
+        },
+        "options": {}
+      },
+      "id": "ceb1b97d-76ef-41ce-9c9e-94764cdb912d",
+      "name": "Get Products (Sheet)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pick the first product that hasn't been posted yet. When every product has been\n// posted once, start a new cycle with a random product so the workflow never stops.\nconst rows = $input.all().map((i) => i.json).filter((r) => r.id && r.name);\nif (!rows.length) throw new Error('Product sheet is empty');\nlet next = rows.find((r) => String(r.posted || '').toLowerCase() !== 'yes');\nconst newCycle = !next;\nif (!next) next = rows[Math.floor(Math.random() * rows.length)];\nreturn [{ json: { ...next, newCycle } }];"
+      },
+      "id": "4607bf52-8315-4d86-886a-8524001b30ab",
+      "name": "Pick Product",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.GROQ_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'llama-3.3-70b-versatile', temperature: 0.9, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: \"You are the social media manager of AquaPure, an Indian water purifier brand. Write an engaging Instagram caption (60-110 words, warm and benefit-led, 2-4 emojis, a clear call to action, no prices, no hashtags inside the caption). Return ONLY JSON: {\\\"caption\\\": string, \\\"hashtags\\\": string[12] (no # symbol, mix of broad and niche, India-relevant), \\\"scene\\\": string (one short phrase describing a realistic setting to photograph the product in)}\" }, { role: 'user', content: `Product: ${$json.name}\\nCategory: ${$json.category}\\nDescription: ${$json.description}\\nKey features: ${$json.features}` } ] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "c98845d1-7e82-41de-8757-7dfabc9b453e",
+      "name": "AI Caption (Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the final Instagram caption + the image prompt from the AI response.\nconst p = $('Pick Product').first().json;\nlet ai;\ntry { ai = JSON.parse($json.choices[0].message.content); }\ncatch (e) { throw new Error('AI did not return JSON: ' + $json.choices?.[0]?.message?.content); }\nconst tags = (ai.hashtags || [])\n  .map((h) => '#' + String(h).replace(/^#/, '').replace(/[^\\p{L}\\p{N}_]/gu, ''))\n  .filter((h) => h.length > 1).slice(0, 15).join(' ');\nconst price = '₹' + Number(p.price).toLocaleString('en-IN');\nconst caption = `${ai.caption}\\n\\n💧 ${p.name} — ${price}\\n🛒 Order now on the AquaPure app | Free installation on RO purifiers\\n\\n${tags}`.slice(0, 2200);\nconst imagePrompt = `Professional advertising product photograph of ${p.image_prompt}, ${ai.scene || 'placed in a bright modern Indian kitchen'}, ` +\n  'soft natural window light, shallow depth of field, photorealistic, high detail, clean composition, no text, no logos, no watermark, no people';\nreturn [{ json: { ...p, caption, hashtags: tags, imagePrompt } }];"
+      },
+      "id": "3e84f36a-c215-4caa-871b-e14dc1cd6cfb",
+      "name": "Build Caption",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://router.huggingface.co/hf-inference/models/{{ $env.HF_IMAGE_MODEL || 'black-forest-labs/FLUX.1-schnell' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.HF_TOKEN }}"
+            },
+            {
+              "name": "Accept",
+              "value": "image/png"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ inputs: $json.imagePrompt, parameters: { width: 1024, height: 1024, num_inference_steps: 4 } }) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "6bd15469-d1ff-47dc-ae2e-ee1b2e75b4cf",
+      "name": "AI Image (Hugging Face FLUX)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.cloudinary.com/v1_1/{{ $env.CLOUDINARY_CLOUD_NAME }}/image/upload",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "upload_preset",
+              "value": "={{ $env.CLOUDINARY_UPLOAD_PRESET }}"
+            },
+            {
+              "name": "folder",
+              "value": "aquapure/instagram"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "925094d9-2c8d-435d-82db-5aeeee8d566d",
+      "name": "Upload to Cloudinary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $env.META_GRAPH_VERSION || 'v23.0' }}/{{ $env.IG_USER_ID }}/media",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "image_url",
+              "value": "={{ $json.secure_url.replace('/upload/', '/upload/f_jpg,q_90/') }}"
+            },
+            {
+              "name": "caption",
+              "value": "={{ $('Build Caption').first().json.caption }}"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $env.IG_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1e4eff4f-95bb-4990-9a24-5cbd44b6f0ef",
+      "name": "IG: Create Media",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 20
+      },
+      "id": "99d01af8-8f3b-4046-bf4b-8c9dec4786a9",
+      "name": "Wait for IG processing",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        200
+      ],
+      "webhookId": "99a991c4-716a-46d0-8b37-f81fdd1fe3b1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $env.META_GRAPH_VERSION || 'v23.0' }}/{{ $env.IG_USER_ID }}/media_publish",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "creation_id",
+              "value": "={{ $('IG: Create Media').first().json.id }}"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $env.IG_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "36afc566-8792-4102-8518-8d8235c72cde",
+      "name": "IG: Publish",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "products"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $('Pick Product').first().json.id }}",
+            "posted": "yes",
+            "posted_at": "={{ $now.setZone('Asia/Kolkata').toFormat('yyyy-MM-dd HH:mm') }}",
+            "ig_post_id": "={{ $json.id }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "posted",
+              "displayName": "posted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "posted_at",
+              "displayName": "posted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ig_post_id",
+              "displayName": "ig_post_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ac872194-a306-449c-8f0c-37c7d8d710c0",
+      "name": "Mark Posted (Sheet)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2200,
+        200
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.WAHA_URL || 'http://waha:3000' }}/api/{{ $env.WAHA_SESSION || 'default' }}/status/image",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ $env.WAHA_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ file: { mimetype: 'image/jpeg', filename: 'aquapure.jpg', url: $json.secure_url.replace('/upload/', '/upload/f_jpg,q_90/') }, caption: $('Build Caption').first().json.caption.split('\\n\\n#')[0] }) }}",
+        "options": {}
+      },
+      "id": "5ee24249-41b8-4278-b365-8f259d131bca",
+      "name": "WhatsApp Status (WAHA) [bonus]",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        420
+      ],
+      "continueOnFail": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "## AquaPure – Daily AI Instagram post\nEvery day at 10:00 IST:\n1. Reads the product sheet and picks the next un-posted product\n2. **Groq (Llama 3.3)** writes the caption + hashtags\n3. **Hugging Face FLUX.1-schnell** generates the product image\n4. **Cloudinary** hosts it publicly (Instagram needs a public URL)\n5. **Meta Graph API** creates + publishes the post\n6. Marks the row as posted\nBonus: same image → **WhatsApp Status via WAHA**\n\nAll keys come from environment variables (see automation/.env.example).",
+        "height": 340,
+        "width": 420,
+        "color": 4
+      },
+      "id": "bd79aae8-be5a-4045-9e29-3493a0364bff",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -120
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 10 AM IST": {
+      "main": [
+        [
+          {
+            "node": "Get Products (Sheet)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Products (Sheet)": {
+      "main": [
+        [
+          {
+            "node": "Pick Product",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Product": {
+      "main": [
+        [
+          {
+            "node": "AI Caption (Groq)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Caption (Groq)": {
+      "main": [
+        [
+          {
+            "node": "Build Caption",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Caption": {
+      "main": [
+        [
+          {
+            "node": "AI Image (Hugging Face FLUX)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Image (Hugging Face FLUX)": {
+      "main": [
+        [
+          {
+            "node": "Upload to Cloudinary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Cloudinary": {
+      "main": [
+        [
+          {
+            "node": "IG: Create Media",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "WhatsApp Status (WAHA) [bonus]",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: Create Media": {
+      "main": [
+        [
+          {
+            "node": "Wait for IG processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for IG processing": {
+      "main": [
+        [
+          {
+            "node": "IG: Publish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG: Publish": {
+      "main": [
+        [
+          {
+            "node": "Mark Posted (Sheet)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

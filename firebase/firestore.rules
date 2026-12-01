@@ -1,0 +1,71 @@
+rules_version = '2';
+// Firestore security rules for AquaPure.
+// Roles live in users/{uid}.role: 'customer' | 'dealer' | 'admin'.
+// Privileged fields (role, dealerStatus, walletBalance increases) can only be changed
+// by an admin or by the Vercel API (Admin SDK bypasses rules).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function hasProfile() { return exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function isAdmin() { return signedIn() && hasProfile() && profile().role == 'admin'; }
+    function isApprovedDealer() {
+      return signedIn() && hasProfile() && profile().role == 'dealer' && profile().dealerStatus == 'approved';
+    }
+    function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role in ['customer', 'dealer']
+        && (request.resource.data.role == 'customer' || request.resource.data.dealerStatus == 'pending')
+        && request.resource.data.get('walletBalance', 0) == 0;
+      allow update: if isAdmin() || (
+        signedIn() && request.auth.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['role', 'dealerStatus', 'referralCode', 'referredBy', 'email'])
+        && request.resource.data.get('walletBalance', 0) <= resource.data.get('walletBalance', 0)
+        && request.resource.data.get('walletBalance', 0) >= 0
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'placed'
+        && (request.resource.data.type == 'retail' || isApprovedDealer());
+      // Customers may only cancel their own order while it is still "placed".
+      allow update: if isAdmin() || (
+        signedIn() && resource.data.userId == request.auth.uid
+        && resource.data.status == 'placed' && request.resource.data.status == 'cancelled'
+        && onlyChanges(['status', 'statusHistory', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /serviceRequests/{requestId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow update: if isAdmin() || (
+        signedIn() && resource.data.userId == request.auth.uid
+        && resource.data.status == 'open' && request.resource.data.status == 'cancelled'
+        && onlyChanges(['status', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Written only by the Vercel API (Admin SDK); admins can read for the dashboard.
+    match /referrals/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

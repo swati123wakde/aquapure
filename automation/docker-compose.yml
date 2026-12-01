@@ -1,0 +1,37 @@
+# n8n (workflow engine) + WAHA (WhatsApp HTTP API, bonus) — both free & self-hosted.
+#   cp .env.example .env   # fill in keys
+#   docker compose up -d
+#   n8n  → http://localhost:5678     WAHA dashboard → http://localhost:3000/dashboard
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    ports: ["5678:5678"]
+    env_file: .env
+    environment:
+      - GENERIC_TIMEZONE=Asia/Kolkata
+      - TZ=Asia/Kolkata
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false   # lets workflow expressions read $env.* keys below
+      - N8N_SECURE_COOKIE=false
+      - N8N_RUNNERS_ENABLED=true
+      - WAHA_URL=http://waha:3000
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on: [waha]
+
+  waha:
+    image: devlikeapro/waha:latest
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    environment:
+      - WHATSAPP_DEFAULT_ENGINE=NOWEB
+      - WAHA_API_KEY=${WAHA_API_KEY}
+      - WAHA_DASHBOARD_USERNAME=admin
+      - WAHA_DASHBOARD_PASSWORD=${WAHA_API_KEY}
+      - TZ=Asia/Kolkata
+    volumes:
+      - waha_sessions:/app/.sessions
+
+volumes:
+  n8n_data:
+  waha_sessions:
