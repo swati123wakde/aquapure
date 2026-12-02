@@ -64,20 +64,28 @@ async function host(buf) {
   return j.secure_url.replace('/upload/', '/upload/f_jpg,q_90/'); // Instagram requires JPEG
 }
 
-// 5. Publish via the Instagram Graph API (create container → wait → publish)
+// 5. Publish via the Instagram API (create container → wait → publish).
+// Default: "Instagram API with Instagram Login" (graph.instagram.com) — no Facebook Page needed;
+// the token comes from Meta App Dashboard → Instagram → API setup with Instagram business login.
+// Set META_GRAPH_HOST=graph.facebook.com if you use the Facebook-Login flow instead.
 async function publish(imageUrl, text) {
-  const v = env.META_GRAPH_VERSION || 'v23.0';
-  const base = `https://graph.facebook.com/${v}/${need('IG_USER_ID')}`;
+  const host = env.META_GRAPH_HOST || 'graph.instagram.com';
+  const v = env.META_GRAPH_VERSION || 'v26.0';
+  const base = `https://${host}/${v}/${need('IG_USER_ID')}`;
   const token = need('IG_ACCESS_TOKEN');
-  const c = await fetch(`${base}/media?${new URLSearchParams({ image_url: imageUrl, caption: text, access_token: token })}`, { method: 'POST' }).then((r) => r.json());
+  const call = async (url, method = 'GET') => {
+    const r = await fetch(url, { method });
+    return r.json();
+  };
+  const c = await call(`${base}/media?${new URLSearchParams({ image_url: imageUrl, caption: text, access_token: token })}`, 'POST');
   if (!c.id) throw new Error(`IG create: ${JSON.stringify(c.error || c)}`);
-  for (let i = 0; i < 10; i++) {
-    const s = await fetch(`https://graph.facebook.com/${v}/${c.id}?fields=status_code&access_token=${token}`).then((r) => r.json());
+  for (let i = 0; i < 12; i++) {
+    const s = await call(`https://${host}/${v}/${c.id}?fields=status_code&access_token=${token}`);
     if (s.status_code === 'FINISHED') break;
     if (s.status_code === 'ERROR') throw new Error('IG container processing failed');
     await sleep(5000);
   }
-  const p = await fetch(`${base}/media_publish?${new URLSearchParams({ creation_id: c.id, access_token: token })}`, { method: 'POST' }).then((r) => r.json());
+  const p = await call(`${base}/media_publish?${new URLSearchParams({ creation_id: c.id, access_token: token })}`, 'POST');
   if (!p.id) throw new Error(`IG publish: ${JSON.stringify(p.error || p)}`);
   return p.id;
 }
