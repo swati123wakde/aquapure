@@ -39,23 +39,26 @@ async function caption() {
   return { text: text.slice(0, 2200), scene: ai.scene };
 }
 
-// 3. Image with Hugging Face FLUX.1-schnell
+// 3. Image with FLUX.1 [schnell] on Cloudflare Workers AI (free daily allowance, no card)
 async function image(scene, attempt = 1) {
   const prompt = `Professional advertising product photograph of ${product.imagePrompt}, ${scene || 'placed in a bright modern Indian kitchen'}, soft natural window light, shallow depth of field, photorealistic, high detail, no text, no logos, no watermark, no people`;
-  const res = await fetch(`https://router.huggingface.co/hf-inference/models/${env.HF_IMAGE_MODEL || 'black-forest-labs/FLUX.1-schnell'}`, {
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${need('CF_ACCOUNT_ID')}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${need('HF_TOKEN')}`, 'Content-Type': 'application/json', Accept: 'image/png' },
-    body: JSON.stringify({ inputs: prompt, parameters: { width: 1024, height: 1024, num_inference_steps: 4 } }),
+    headers: { Authorization: `Bearer ${need('CF_API_TOKEN')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, steps: 4 }),
   });
-  if ((res.status === 503 || res.status === 429) && attempt < 5) { await sleep(15000 * attempt); return image(scene, attempt + 1); }
-  if (!res.ok) throw new Error(`Hugging Face ${res.status}: ${await res.text()}`);
-  return Buffer.from(await res.arrayBuffer());
+  const json = await res.json().catch(() => ({}));
+  if ((res.status === 429 || res.status >= 500) && attempt < 3 && !JSON.stringify(json).includes('4006')) {
+    await sleep(10000 * attempt); return image(scene, attempt + 1);
+  }
+  if (!res.ok || !json?.result?.image) throw new Error(`Cloudflare ${res.status}: ${JSON.stringify(json.errors || json).slice(0, 300)}`);
+  return Buffer.from(json.result.image, 'base64');
 }
 
 // 4. Public hosting on Cloudinary (Instagram fetches the image from a public URL)
 async function host(buf) {
   const form = new FormData();
-  form.append('file', new Blob([buf], { type: 'image/png' }), 'post.png');
+  form.append('file', new Blob([buf]), 'post.jpg');
   form.append('upload_preset', need('CLOUDINARY_UPLOAD_PRESET'));
   form.append('folder', 'aquapure/instagram');
   const res = await fetch(`https://api.cloudinary.com/v1_1/${need('CLOUDINARY_CLOUD_NAME')}/image/upload`, { method: 'POST', body: form });
@@ -107,6 +110,32 @@ const img = await image(cap.scene);
 const url = await host(img);
 console.log('Image:', url);
 if (env.DRY_RUN) { console.log('DRY_RUN – not publishing.'); process.exit(0); }
-const postId = await publish(url, cap.text);
-console.log('✔ Instagram post published:', postId);
+let postId;
+if (env.MAKE_WEBHOOK_URL) {
+  // Hand the finished post to a Make.com scenario (Custom webhook → Instagram for Business: Create a Photo Post).
+  const r = await fetch(env.MAKE_WEBHOOK_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image_url: url, caption: cap.text, product: product.name, product_id: product.id }),
+  });
+  if (!r.ok) throw new Error(`Make webhook ${r.status}: ${await r.text()}`);
+  postId = 'sent to Make.com → Instagram';
+} else if (env.IG_USER_ID && env.IG_ACCESS_TOKEN) {
+  postId = await publish(url, cap.text);
+} else {
+  postId = 'skipped (no Instagram credentials configured)';
+}
+console.log('✔ Instagram:', postId);
+
+// Show today's generated post on the GitHub Actions run page.
+if (env.GITHUB_STEP_SUMMARY) {
+  fs.appendFileSync(env.GITHUB_STEP_SUMMARY, [
+    `## 💧 AquaPure daily AI post — ${new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full' })}`,
+    `**Product:** ${product.name} (₹${product.price.toLocaleString('en-IN')})`,
+    '', `<img src="${url}" width="420" alt="AI-generated product image">`, '',
+    '**AI caption (Groq · Llama 3.3):**', '', '```', cap.text, '```',
+    '', `**Image:** FLUX.1 [schnell] on Cloudflare Workers AI → hosted on Cloudinary: ${url}`,
+    `**Instagram:** ${postId}`, '',
+  ].join('\n'));
+}
 console.log('WhatsApp status:', await whatsappStatus(url, cap.text));
