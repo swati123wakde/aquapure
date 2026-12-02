@@ -64,16 +64,43 @@ async function caption() {
 }
 
 // 3. Image with FLUX.1 [schnell] on Cloudflare Workers AI (free daily allowance, no card)
+// Fallback when Cloudflare's free allowance is used up: Pollinations' keyless image endpoint (FLUX).
+async function imagePollinations(prompt) {
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1024&height=1024&model=flux&nologo=true&seed=${Date.now() % 100000}`;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const res = await fetch(url, { headers: { 'User-Agent': 'AquaPure-daily-post/1.0' } });
+    const type = res.headers.get('content-type') || '';
+    if (res.ok && type.startsWith('image/')) {
+      console.log('Image source: Pollinations (FLUX)');
+      return Buffer.from(await res.arrayBuffer());
+    }
+    console.log(`Pollinations attempt ${attempt}: ${res.status} ${type}`);
+    await sleep(16000);
+  }
+  throw new Error('Pollinations image generation failed');
+}
+
 async function image(scene, attempt = 1) {
-  const prompt = `Professional advertising product photograph of ${product.imagePrompt}, ${scene || 'placed in a bright modern Indian kitchen'}, soft natural window light, shallow depth of field, photorealistic, high detail, no text, no logos, no watermark, no people`;
-  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${need('CF_ACCOUNT_ID')}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
+  try { return await imageCloudflare(scene, attempt); }
+  catch (e) {
+    console.log(`Cloudflare image failed (${String(e.message).slice(0, 120)}) → trying Pollinations`);
+    return imagePollinations(imagePromptFor(scene));
+  }
+}
+
+const imagePromptFor = (scene) => `Professional advertising product photograph of ${product.imagePrompt}, ${scene || 'placed in a bright modern Indian kitchen'}, soft natural window light, shallow depth of field, photorealistic, high detail, no text, no logos, no watermark, no people`;
+
+async function imageCloudflare(scene, attempt = 1) {
+  if (!env.CF_ACCOUNT_ID || !env.CF_API_TOKEN) throw new Error('Cloudflare not configured');
+  const prompt = imagePromptFor(scene);
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${need('CF_API_TOKEN')}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt, steps: 4 }),
   });
   const json = await res.json().catch(() => ({}));
   if ((res.status === 429 || res.status >= 500) && attempt < 3 && !JSON.stringify(json).includes('4006')) {
-    await sleep(10000 * attempt); return image(scene, attempt + 1);
+    await sleep(10000 * attempt); return imageCloudflare(scene, attempt + 1);
   }
   if (!res.ok || !json?.result?.image) throw new Error(`Cloudflare ${res.status}: ${JSON.stringify(json.errors || json).slice(0, 300)}`);
   return Buffer.from(json.result.image, 'base64');
@@ -158,7 +185,7 @@ if (env.GITHUB_STEP_SUMMARY) {
     `**Product:** ${product.name} (₹${product.price.toLocaleString('en-IN')})`,
     '', `<img src="${url}" width="420" alt="AI-generated product image">`, '',
     '**AI caption (Groq):**', '', '```', cap.text, '```',
-    '', `**Image:** FLUX.1 [schnell] on Cloudflare Workers AI → hosted on Cloudinary: ${url}`,
+    '', `**Image:** AI-generated with FLUX (Cloudflare Workers AI, Pollinations fallback) → hosted on Cloudinary: ${url}`,
     `**Instagram:** ${postId}`, '',
   ].join('\n'));
 }
