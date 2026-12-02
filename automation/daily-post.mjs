@@ -80,12 +80,35 @@ async function imagePollinations(prompt) {
   throw new Error('Pollinations image generation failed');
 }
 
+// Fallback 1: FLUX.1 [schnell] on the official Hugging Face Space (free ZeroGPU quota, uses HF_TOKEN).
+async function imageHfSpace(prompt) {
+  const { Client } = await import('@gradio/client');
+  const opts = env.HF_TOKEN ? { hf_token: env.HF_TOKEN } : {};
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const app = await Client.connect('black-forest-labs/FLUX.1-schnell', opts);
+      const result = await app.predict('/infer', [prompt, 0, true, 1024, 1024, 4]);
+      const file = Array.isArray(result.data) ? result.data[0] : result.data;
+      const url = typeof file === 'string' ? file : file?.url;
+      if (!url) throw new Error('no image url in result: ' + JSON.stringify(result.data).slice(0, 200));
+      const res = await fetch(url, env.HF_TOKEN ? { headers: { Authorization: `Bearer ${env.HF_TOKEN}` } } : {});
+      if (!res.ok) throw new Error(`download ${res.status}`);
+      console.log('Image source: FLUX.1 [schnell] on Hugging Face Space');
+      return Buffer.from(await res.arrayBuffer());
+    } catch (e) {
+      console.log(`HF Space attempt ${attempt}: ${String(e?.message || e).slice(0, 200)}`);
+      if (attempt < 3) await sleep(10000);
+    }
+  }
+  throw new Error('HF Space image generation failed');
+}
+
 async function image(scene, attempt = 1) {
   try { return await imageCloudflare(scene, attempt); }
-  catch (e) {
-    console.log(`Cloudflare image failed (${String(e.message).slice(0, 120)}) → trying Pollinations`);
-    return imagePollinations(imagePromptFor(scene));
-  }
+  catch (e) { console.log(`Cloudflare image failed (${String(e.message).slice(0, 120)}) → trying Hugging Face Space`); }
+  try { return await imageHfSpace(imagePromptFor(scene)); }
+  catch (e) { console.log(`${e.message} → trying Pollinations`); }
+  return imagePollinations(imagePromptFor(scene));
 }
 
 const imagePromptFor = (scene) => `Professional advertising product photograph of ${product.imagePrompt}, ${scene || 'placed in a bright modern Indian kitchen'}, soft natural window light, shallow depth of field, photorealistic, high detail, no text, no logos, no watermark, no people`;
@@ -185,7 +208,7 @@ if (env.GITHUB_STEP_SUMMARY) {
     `**Product:** ${product.name} (₹${product.price.toLocaleString('en-IN')})`,
     '', `<img src="${url}" width="420" alt="AI-generated product image">`, '',
     '**AI caption (Groq):**', '', '```', cap.text, '```',
-    '', `**Image:** AI-generated with FLUX (Cloudflare Workers AI, Pollinations fallback) → hosted on Cloudinary: ${url}`,
+    '', `**Image:** AI-generated with FLUX (Cloudflare Workers AI / Hugging Face Space fallback) → hosted on Cloudinary: ${url}`,
     `**Instagram:** ${postId}`, '',
   ].join('\n'));
 }
