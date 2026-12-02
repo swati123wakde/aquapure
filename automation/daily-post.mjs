@@ -19,22 +19,46 @@ const istDay = Math.floor((Date.now() + 5.5 * 3600e3) / 86400e3);
 const product = products[(istDay + Number(env.OFFSET || 0)) % products.length];
 console.log('Product:', product.name);
 
-// 2. Caption + hashtags with Groq
-async function caption() {
+// 2. Caption + hashtags with Groq. Tries several current models in order, because Groq retires
+// models and accounts can have different model access.
+const GROQ_MODELS = [env.GROQ_MODEL, 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant']
+  .filter(Boolean);
+
+async function groq(model, messages, jsonMode) {
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${need('GROQ_API_KEY')}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: env.GROQ_MODEL || 'llama-3.3-70b-versatile', temperature: 0.9, response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: 'You are the social media manager of AquaPure, an Indian water purifier brand. Write an engaging Instagram caption (60-110 words, warm and benefit-led, 2-4 emojis, clear call to action, no prices, no hashtags in the caption). Return ONLY JSON: {"caption": string, "hashtags": string[12] (no # symbol, India-relevant), "scene": string (short phrase: realistic setting to photograph the product in)}' },
-        { role: 'user', content: `Product: ${product.name}\nCategory: ${product.category}\nDescription: ${product.description}\nKey features: ${product.features.join(', ')}` },
-      ],
-    }),
+    body: JSON.stringify({ model, temperature: 0.9, messages, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
   });
-  if (!res.ok) throw new Error(`Groq ${res.status}: ${await res.text()}`);
-  const ai = JSON.parse((await res.json()).choices[0].message.content);
-  const tags = ai.hashtags.map((h) => '#' + String(h).replace(/^#/, '').replace(/[^\p{L}\p{N}_]/gu, '')).slice(0, 15).join(' ');
+  const text = await res.text();
+  return { ok: res.ok, status: res.status, text };
+}
+
+async function caption() {
+  const messages = [
+    { role: 'system', content: 'You are the social media manager of AquaPure, an Indian water purifier brand. Write an engaging Instagram caption (60-110 words, warm and benefit-led, 2-4 emojis, clear call to action, no prices, no hashtags in the caption). Return ONLY a JSON object: {"caption": string, "hashtags": string[12] (no # symbol, India-relevant), "scene": string (short phrase: realistic setting to photograph the product in)}' },
+    { role: 'user', content: `Product: ${product.name}\nCategory: ${product.category}\nDescription: ${product.description}\nKey features: ${product.features.join(', ')}` },
+  ];
+  let ai; let lastErr = '';
+  for (const model of GROQ_MODELS) {
+    for (const jsonMode of [true, false]) {
+      const r = await groq(model, messages, jsonMode);
+      if (!r.ok) {
+        lastErr = `Groq ${r.status} (${model}): ${r.text.slice(0, 200)}`;
+        if (r.status === 404 || /model/i.test(r.text)) break; // model unavailable → next model
+        continue; // e.g. JSON mode unsupported → retry without it
+      }
+      try {
+        const content = JSON.parse(r.text).choices[0].message.content;
+        ai = JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1));
+        console.log('Caption model:', model);
+        break;
+      } catch { lastErr = `Groq (${model}) returned non-JSON caption`; }
+    }
+    if (ai) break;
+  }
+  if (!ai) throw new Error(lastErr);
+  const tags = (ai.hashtags || []).map((h) => '#' + String(h).replace(/^#/, '').replace(/[^\p{L}\p{N}_]/gu, '')).filter((h) => h.length > 1).slice(0, 15).join(' ');
   const text = `${ai.caption}\n\n💧 ${product.name} — ₹${product.price.toLocaleString('en-IN')}\n🛒 Order now on the AquaPure app | Free installation on RO purifiers\n\n${tags}`;
   return { text: text.slice(0, 2200), scene: ai.scene };
 }
@@ -133,7 +157,7 @@ if (env.GITHUB_STEP_SUMMARY) {
     `## 💧 AquaPure daily AI post — ${new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full' })}`,
     `**Product:** ${product.name} (₹${product.price.toLocaleString('en-IN')})`,
     '', `<img src="${url}" width="420" alt="AI-generated product image">`, '',
-    '**AI caption (Groq · Llama 3.3):**', '', '```', cap.text, '```',
+    '**AI caption (Groq):**', '', '```', cap.text, '```',
     '', `**Image:** FLUX.1 [schnell] on Cloudflare Workers AI → hosted on Cloudinary: ${url}`,
     `**Instagram:** ${postId}`, '',
   ].join('\n'));
