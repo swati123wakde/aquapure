@@ -148,9 +148,8 @@ class _AddressPickerScreenState extends State<AddressPickerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tiles = context.isDark
-        ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-        : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+    // CARTO basemaps started requiring an API key (Dec 2026); OpenStreetMap's standard tiles need none.
+    const tiles = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
     return Scaffold(
       appBar: AppBar(title: const Text('Pick address')),
       body: ListView(
@@ -166,11 +165,9 @@ class _AddressPickerScreenState extends State<AddressPickerScreen> {
                   children: [
                     TileLayer(
                       urlTemplate: tiles,
-                      subdomains: const ['a', 'b', 'c', 'd'],
-                      retinaMode: RetinaMode.isHighDensity(context),
                       userAgentPackageName: 'com.aquapure.store',
                     ),
-                    const RichAttributionWidget(attributions: [TextSourceAttribution('© OpenStreetMap contributors © CARTO')]),
+                    const RichAttributionWidget(attributions: [TextSourceAttribution('© OpenStreetMap contributors')]),
                   ],
                 ),
                 // Fixed centre pin — move the map under it.
@@ -221,7 +218,7 @@ class _AddressPickerScreenState extends State<AddressPickerScreen> {
                 const SizedBox(height: 8),
                 Text(
                   'Move the map so the pin is on your door — the address fills in automatically.\n'
-                  '📍 ${_center.latitude.toStringAsFixed(5)}, ${_center.longitude.toStringAsFixed(5)}',
+                      '📍 ${_center.latitude.toStringAsFixed(5)}, ${_center.longitude.toStringAsFixed(5)}',
                   style: TextStyle(color: context.muted, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
